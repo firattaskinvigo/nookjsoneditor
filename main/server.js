@@ -21,6 +21,7 @@ const RENDERER_DIR = path.join(import.meta.dirname, '..', 'renderer')
 export function startServer(db, { saveFile, port = 0 }) {
   const app = express()
 
+  app.use(rejectForeignRequests)
   app.use('/api/documents', documentsRouter(db, { saveFile }))
   app.use(express.static(RENDERER_DIR))
 
@@ -39,6 +40,43 @@ export function startServer(db, { saveFile, port = 0 }) {
     if (port === 0 || err.code !== 'EADDRINUSE') throw err
     return listen(app, 0)
   })
+}
+
+/**
+ * Loopback alone does not keep web pages out: any site open in the user's
+ * browser can aim requests at 127.0.0.1. Two checks close that off.
+ *
+ * - Host: DNS rebinding points an attacker's domain at 127.0.0.1, which makes
+ *   their page same-origin with this server and lets it read every response.
+ *   The browser still sends the attacker's domain as `Host`, so anything other
+ *   than a loopback name on our own port is refused.
+ * - Origin: a cross-site page can still send "simple" requests (form posts,
+ *   `text/plain` fetches) without a CORS preflight. It cannot read the answer,
+ *   but the write would go through. Browsers attach `Origin` to those, so a
+ *   request carrying one that is not ours is refused. Requests without it
+ *   (curl, same-origin GETs) are left alone — they cannot come from another
+ *   site.
+ *
+ * The port is read off the socket rather than closed over, because `listen`
+ * may fall back to an OS-picked port.
+ */
+function rejectForeignRequests(req, res, next) {
+  const port = req.socket.localPort
+  const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`]
+
+  const host = req.headers.host?.toLowerCase()
+  if (!allowedHosts.includes(host)) {
+    res.status(403).type('text/plain').send('Forbidden host')
+    return
+  }
+
+  const origin = req.headers.origin
+  if (origin !== undefined && !allowedHosts.some((h) => origin.toLowerCase() === `http://${h}`)) {
+    res.status(403).type('text/plain').send('Forbidden origin')
+    return
+  }
+
+  next()
 }
 
 function listen(app, port) {

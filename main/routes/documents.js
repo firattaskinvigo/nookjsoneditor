@@ -13,7 +13,13 @@ export const DEFAULT_IMPORT_FOLDER = 'uncategorized'
 const jsonBody = express.json({ limit: '20mb' })
 /** Importing a folder full of JSON files easily exceeds that. */
 const bigJsonBody = express.json({ limit: '512mb' })
-const bigTextBody = express.text({ type: () => true, limit: '512mb' })
+/**
+ * The export file is read as raw text so it can be parsed with a readable error
+ * message. Only `application/json` is accepted: `text/plain` and form types can
+ * be sent cross-site without a CORS preflight, which would let any web page
+ * replace the store.
+ */
+const importBody = express.text({ type: 'application/json', limit: '512mb' })
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -249,7 +255,10 @@ export function documentsRouter(db, { saveFile }) {
   })
 
   // POST /api/documents/import?mode=merge|replace
-  router.post('/import', bigTextBody, (req, res) => {
+  router.post('/import', importBody, (req, res) => {
+    if (!req.is('application/json')) {
+      throw new ApiError(415, 'Content-Type must be application/json')
+    }
     const mode = req.query.mode ?? 'merge'
     if (mode !== 'merge' && mode !== 'replace') {
       throw new ApiError(400, "mode must be 'merge' or 'replace'")
